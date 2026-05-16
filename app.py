@@ -47,6 +47,34 @@ st.markdown("""
         font-size: 15px;
         line-height: 1.7;
     }
+    .source-link {
+        display: inline-block;
+        background: #252840;
+        border: 1px solid #3a3f6e;
+        border-radius: 8px;
+        padding: 8px 14px;
+        margin: 6px 6px 6px 0;
+        color: #7eb3ff !important;
+        text-decoration: none;
+        font-size: 13px;
+        transition: background 0.2s;
+    }
+    .source-link:hover {
+        background: #2e3460;
+        color: #aaccff !important;
+    }
+    .sources-section {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid #2e3250;
+    }
+    .sources-title {
+        color: #888;
+        font-size: 13px;
+        margin-bottom: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
     .title-area { text-align: center; padding: 10px 0 30px 0; }
     h1 { color: #ffffff !important; }
     .stTextInput > div > div > input {
@@ -63,6 +91,7 @@ class AgentState(TypedDict):
     question:       str
     search_queries: list[str]
     search_results: list[str]
+    sources:        list[dict]   # ← YENİ: url + title bilgisi
     critique:       str
     final_answer:   str
 
@@ -82,14 +111,20 @@ Sadece sorguları yaz, her biri ayrı satırda, numara veya işaret olmadan."""
 
     def search_agent(state):
         results = []
+        sources = []
         for query in state["search_queries"]:
             try:
                 r = tavily.search(query=query, max_results=2)
                 for item in r.get("results", []):
                     results.append(f"[{item['title']}]\n{item['content'][:400]}")
+                    # URL ve başlık kaydediliyor
+                    url = item.get("url", "")
+                    title = item.get("title", url)
+                    if url and not any(s["url"] == url for s in sources):
+                        sources.append({"title": title, "url": url})
             except:
                 pass
-        return {**state, "search_results": results}
+        return {**state, "search_results": results, "sources": sources}
 
     def critic_agent(state):
         results_text = "\n\n".join(state["search_results"])
@@ -161,12 +196,16 @@ if run_btn and question.strip():
         st.error("❌ .env dosyasında GROQ_API_KEY ve TAVILY_API_KEY eksik!")
         st.stop()
 
+    # ← YENİ: Yeni soru gelince önceki sonuçları temizle
+    result_area.empty()
+
     planner_agent, search_agent, critic_agent, writer_agent = make_agents()
 
     state: AgentState = {
         "question":       question,
         "search_queries": [],
         "search_results": [],
+        "sources":        [],
         "critique":       "",
         "final_answer":   "",
     }
@@ -186,11 +225,29 @@ if run_btn and question.strip():
     with agent_area.container():
         render_agents(done=4)
 
+    # ─── SONUÇ + LİNKLER ───────────────────────────────────────────────────────
     with result_area.container():
         st.markdown("---")
         st.markdown("### 📋 Araştırma Sonucu")
+
+        # Cevap metni + kaynaklar tek kutuda
+        sources_html = ""
+        if state["sources"]:
+            links = "".join(
+                f'<a class="source-link" href="{s["url"]}" target="_blank" rel="noopener">🔗 {s["title"][:60]}</a>'
+                for s in state["sources"]
+            )
+            sources_html = f'''
+            <div class="sources-section">
+                <div class="sources-title">📚 Kaynaklar</div>
+                {links}
+            </div>'''
+
         st.markdown(
-            f'<div class="result-box">{state["final_answer"].replace(chr(10), "<br>")}</div>',
+            f'<div class="result-box">'
+            f'{state["final_answer"].replace(chr(10), "<br>")}'
+            f'{sources_html}'
+            f'</div>',
             unsafe_allow_html=True
         )
 
